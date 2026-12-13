@@ -181,10 +181,10 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 
   var field = new Float32Array(N * N);
   var weights = new Float32Array(K), target = new Float32Array(K);
-  // song: the bands are averaged over ~1 s and one figure is held for HOLD ms,
+  // song: the bands are averaged over ~0.3 s and one figure is held for HOLD ms,
   // so the sand has time to settle onto its lines
   var smooth = new Float32Array(K), held = new Float32Array(K);
-  var holdUntil = 0, lastT = 0, HOLD = 6000;
+  var holdUntil = 0, lastT = 0, HOLD = 1000;
   // the three bands that drive the three figures of a song, -1 when unused
   var figA = -1, figB = -1, figC = -1;
 
@@ -300,7 +300,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
       analyser.getByteFrequencyData(fdata);
       var dt = lastT ? Math.min(t - lastT, 200) : 200;
       lastT = t;
-      var blend = 1 - Math.exp(-dt / 1200);
+      var blend = 1 - Math.exp(-dt / 300);
       var loudest = 0;
       for (k = 0; k < K; k++) {
         var lo = bins[k][0], hi = bins[k][1], mx = 0;
@@ -311,10 +311,9 @@ input[type=range]{width:100%;accent-color:var(--accent)}
       // pick a new figure only when the hold runs out; keep it while it lasts
       if (t >= holdUntil && loudest > 0.15) {
         // a mastered song is loud in twenty bands at once, and a plate that
-        // shakes in twenty modes at once only jitters; keep the two loudest
-        // bands so the sand gathers on one clear set of lines
-        // three loud bands, each at least GAP bands away from the others, so
-        // the three figures really differ and keep their own colour
+        // shakes in twenty modes at once only jitters; keep the three loudest
+        // bands, each at least GAP bands away from the others, so the three
+        // figures really differ and keep their own colour
         var GAP = 2, b1 = 0, b2 = -1, b3 = -1;
         for (k = 0; k < K; k++) if (smooth[k] > smooth[b1]) b1 = k;
         for (k = 0; k < K; k++)
@@ -329,7 +328,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
         holdUntil = t + HOLD;
       }
       for (k = 0; k < K; k++) target[k] = held[k];
-      rate = 0.18;
+      rate = 0.3;
     } else if (live) {
       analyser.getByteFrequencyData(fdata);
       var loudest2 = 0;
@@ -384,7 +383,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
       for (var i = 0; i < N * N; i++) field[i] += w * g[i];
     }
     var norm = 1 / Math.sqrt(sum + 0.5);
-    var gain = 0.05 * sens * norm;
+    var gain = (kind === 'song' ? 0.12 : 0.05) * sens * norm;
     var floorJ = sum > 0.05 ? 0.0006 : 0;
 
     for (var p = 0; p < count; p++) {
@@ -392,7 +391,8 @@ input[type=range]{width:100%;accent-color:var(--accent)}
       var a = field[((y * N) | 0) * N + ((x * N) | 0)];
       if (a < 0) a = -a;
       var s = gain * a + floorJ;
-      if (s > 0.06) s = 0.06;
+      var cap = kind === 'song' ? 0.2 : 0.06;
+      if (s > cap) s = cap;
       x += (Math.random() - 0.5) * s;
       y += (Math.random() - 0.5) * s;
       if (x < 0) x = -x; else if (x >= 1) x = 1.9999 - x;
