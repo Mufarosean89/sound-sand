@@ -20,27 +20,54 @@ the browser. Nothing is uploaded.
 
 ## The plate picture
 
-The plate is a picture of sand on a square plate with free edges. The app uses
-a model of a vibrating plate, not a real one.
+The app shows sand on a vibrating plate. You can pick a square plate or a round
+one with the **Square** and **Round** buttons. The app uses a model of a plate,
+not a real one.
 
-### Modes
+Both shapes have 45 modes. A mode is one way the plate can shake. Each mode is
+a grid of 128 × 128 cells, built once at start and reused every frame.
 
-A mode is one way the plate can shake. Each mode has two whole numbers, `n` and
-`m`, with `n < m`. The app builds every mode with `m` from 1 to 9 and gives 45
-modes in total. The list is sorted by `n² + m²`, because that value grows with
-the frequency of the mode.
+### Square plate
 
-Each mode is a grid of 128 × 128 cells. In each cell the shape is:
+A mode has two whole numbers, `n` and `m`, with `n < m`. The app builds every
+mode with `m` from 1 to 9, which gives 45 modes. The list is sorted by
+`n² + m²`, because that value grows with the frequency of the mode. In each
+cell the shape is:
 
 ```
 cos(n·π·x) · cos(m·π·y) − cos(m·π·x) · cos(n·π·y)
 ```
 
-The app pre-computes these grids once, at start. It reuses them every frame.
+### Round plate
+
+A mode has `n`, the number of nodal diameters, and `m`, the ring number. The
+shape is:
+
+```
+J_n(z · r) · cos(n · θ)
+```
+
+`J_n` is the Bessel function, `r` and `θ` are the polar position of the cell,
+and `z` is a zero of `J_n'`. The derivative zero puts the rim of the plate at a
+place where it moves most, as a free rim does.
+
+The app finds these zeros itself at start: it scans `J_n'` for sign changes and
+bisects each one. It takes the first 8 zeros for `n` = 0 to 7, sorts all of
+them by `z`, and keeps the first 45. A higher `z` means more rings, so the list
+is also a list from low to high pitch. Bessel values come from the power
+series, which is accurate enough here because `x` stays below 30.
+
+Grains stay on the disc. A grain that leaves the rim comes back inside by the
+amount it went out, as a mirror would send it back, so no sand piles up on the
+rim. The corners of the square picture are always empty.
+
+The Bessel figures are weaker than the square ones on average, about a fifth of
+the strength. The app scales every round mode by one common factor so both
+shapes move the sand at the same speed.
 
 ### From mode to frequency
 
-Mode `k` (0 to 44) gets a nominal frequency on a log scale:
+Mode `k` (0 to 44) gets a nominal frequency on a log scale, for both shapes:
 
 ```
 FMIN = 90 Hz, FMAX = 3200 Hz
@@ -167,12 +194,34 @@ The Pause button suspends the whole audio context. The song keeps its position.
 The plate then holds still and the state reads `paused`. The button works only
 in song mode.
 
+### Save a video
+
+After a song is loaded, **Record video** saves the moving plate and the song as
+one video file.
+
+1. The app starts a new `BufferSource` with `loop = false` and plays the song
+   once from the start, so the video has the whole track.
+2. It captures the canvas at 30 frames a second with `canvas.captureStream(30)`.
+3. It takes the sound after the analyser through a `MediaStreamAudioDestinationNode`,
+   so the file gets exactly what you hear.
+4. A `MediaRecorder` writes the video. It asks for MP4 (H.264 and AAC) first.
+   Chrome 126+, Edge and Safari write MP4. Firefox writes WebM, so the file then
+   ends in `.webm`.
+5. The recorder stops by itself shortly after the song ends. You can stop early
+   with **Stop and save**.
+6. The file downloads as `<song name> - Chladni figure.mp4`, and the song goes
+   back to its usual loop.
+
+The plate is made even in width before the record starts, because H.264 needs
+even sides. The Pause and tone buttons are off while it records.
+
 ## Reading the numbers
 
 Every 8th frame the readout updates:
 
-- **mode** names the mode of the strongest band, for example `mode 2, 7`. It
-  shows `–` when no band is above 0.03.
+- **mode** names the mode of the strongest band, for example `mode 2, 7`. On a
+  square plate that is `n, m`. On a round plate it is the number of nodal
+  diameters and the ring number. It shows `–` when no band is above 0.03.
 - **peak** repeats that mode's nominal frequency, for example `≈ 537 Hz`. It is
   a label for the mode, not a measured pitch.
 - **state** is `preview`, `tone`, `playing` or `paused`.
@@ -184,8 +233,10 @@ have their own colours but no label.
 
 | Control | Range | Effect |
 | --- | --- | --- |
+| Square / Round | buttons | Switches the plate shape and clears the averages, so the new figure starts empty. |
 | Load a song | audio file | Reads the file, decodes it, and plays it in a loop. The song stays on your machine. |
 | Pause | button | Suspends or resumes the audio context in song mode. |
+| Record video | button | Plays the song once and saves the plate and the sound as a video file. |
 | Play tone | button | Starts or stops a sine at the slider frequency. |
 | Frequency | 0–1000 on the slider | Maps to 90–3200 Hz on a log scale. The slider starts at 500, which is about 537 Hz. |
 | Shake | 20–300 | Becomes 0.2× to 3.0× and scales the grain step. |
@@ -206,8 +257,14 @@ have their own colours but no label.
 
 - The model is a picture of a plate, not a simulation of a real one. The mode
   order and the frequency scale are approximations.
+- The round plate shows only the modes of the first 8 Bessel orders and the
+  first 8 zeros, and it uses the same frequency scale as the square plate.
+- A switch of shape keeps the music playing but drops the current figure.
 - One song at a time. No seek bar, no volume control. The tone plays at gain
   0.18 and songs play at their own level.
+- The video shows only the plate, at the canvas size, not the whole page. It
+  needs `MediaRecorder` and canvas `captureStream`. Firefox saves WebM instead
+  of MP4.
 - The readout names one figure, not all three.
 - A busy mix can make the sand look dusty, because three figures overlap. A
   track with strong low notes often shows one bold line more than three.

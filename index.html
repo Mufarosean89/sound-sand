@@ -78,6 +78,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
       <div class="row">
         <label class="btn filebtn" for="file">Load a song<input id="file" type="file" accept="audio/*"></label>
         <button class="btn ghost" id="pp" type="button" disabled>Pause</button>
+        <button class="btn ghost" id="rec" type="button" disabled>Record video</button>
       </div>
       <div class="status" id="status" role="status">MP3, WAV, OGG or M4A. The file stays in your browser.</div>
     </div>
@@ -93,6 +94,10 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 
     <div class="group">
       <h2>Plate</h2>
+      <div class="row" role="group" aria-label="Plate shape">
+        <button class="btn" id="sqBtn" type="button" aria-pressed="true">Square</button>
+        <button class="btn ghost" id="ciBtn" type="button" aria-pressed="false">Round</button>
+      </div>
       <label class="lbl" for="sens">Shake <output id="sensVal">1.0×</output></label>
       <input id="sens" type="range" min="20" max="300" value="100">
       <label class="lbl" for="sand">Sand <output id="sandVal">40k</output></label>
@@ -100,7 +105,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
     </div>
   </section>
 
-  <p class="note">Each frequency band of the music drives one vibration mode of a square plate with free edges: <code>cos(nπx)·cos(mπy) − cos(mπx)·cos(nπy)</code>. Sand is thrown about where that sum is large and stays where it is zero, which traces the nodal lines.</p>
+  <p class="note" id="note">Each frequency band of the music drives one vibration mode of a square plate with free edges: <code>cos(nπx)·cos(mπy) − cos(mπx)·cos(nπy)</code>. Sand is thrown about where that sum is large and stays where it is zero, which traces the nodal lines.</p>
 </div>
 
 <script>
@@ -160,23 +165,115 @@ input[type=range]{width:100%;accent-color:var(--accent)}
   buildPal(1, sandHue[1]);
   buildPal(2, sandHue[2]);
 
-  // modes (n,m), n < m, ordered by rising frequency ~ n^2 + m^2
-  var modes = [];
-  for (var m = 1; m <= 9; m++) for (var n = 0; n < m; n++) modes.push({ n: n, m: m });
-  modes.sort(function(a, b){ return (a.n*a.n + a.m*a.m) - (b.n*b.n + b.m*b.m); });
-  var cosT = [];
-  for (var q = 0; q <= 9; q++) {
-    var arr = new Float32Array(N);
-    for (var x = 0; x < N; x++) arr[x] = Math.cos(q * Math.PI * (x + 0.5) / N);
-    cosT.push(arr);
-  }
-  var grids = modes.map(function(md){
-    var g = new Float32Array(N * N), cn = cosT[md.n], cm = cosT[md.m];
-    for (var j = 0; j < N; j++) for (var i2 = 0; i2 < N; i2++)
-      g[j * N + i2] = cn[i2] * cm[j] - cm[i2] * cn[j];
-    return g;
-  });
   var FMIN = 90, FMAX = 3200;
+
+  // square plate: free-edge modes (n,m), n < m, ordered by rising frequency ~ n^2 + m^2
+  function buildSquare() {
+    var list = [], cosT = [], q, x;
+    for (var m = 1; m <= 9; m++) for (var n = 0; n < m; n++) list.push({ n: n, m: m });
+    list.sort(function(a, b){ return (a.n*a.n + a.m*a.m) - (b.n*b.n + b.m*b.m); });
+    for (q = 0; q <= 9; q++) {
+      var arr = new Float32Array(N);
+      for (x = 0; x < N; x++) arr[x] = Math.cos(q * Math.PI * (x + 0.5) / N);
+      cosT.push(arr);
+    }
+    var gs = list.map(function(md){
+      var g = new Float32Array(N * N), cn = cosT[md.n], cm = cosT[md.m];
+      for (var j = 0; j < N; j++) for (var i2 = 0; i2 < N; i2++)
+        g[j * N + i2] = cn[i2] * cm[j] - cm[i2] * cn[j];
+      return g;
+    });
+    return { modes: list, grids: gs };
+  }
+
+  // Bessel J_n(x) from its power series; x stays under 30 and n under 8, which
+  // the series reaches with enough digits for a picture
+  var fact = new Float64Array(200); fact[0] = 1;
+  for (var fi = 1; fi < 200; fi++) fact[fi] = fact[fi - 1] * fi;
+  function besselJ(n, x) {
+    var half = x / 2, t = Math.pow(half, n) / fact[n], sum = t;
+    for (var k = 1; k < 120; k++) {
+      t *= -(half * half) / (k * (k + n));
+      sum += t;
+      if (Math.abs(t) < 1e-16 * Math.abs(sum)) break;
+    }
+    return sum;
+  }
+  function besselD(n, x) {
+    return n === 0 ? -besselJ(1, x) : (besselJ(n - 1, x) - besselJ(n + 1, x)) / 2;
+  }
+  // the zeros of J_n' put the rim of the plate where the plate moves most, as a
+  // free rim does; each zero adds one ring to the figure
+  function besselZeros(n, count) {
+    var out = [], x = 0.05, step = 0.05, prev = besselD(n, x);
+    while (x < 28 && out.length < count) {
+      var nx = x + step, cur = besselD(n, nx);
+      if ((prev > 0) !== (cur > 0)) {
+        var lo = x, hi = nx;
+        for (var it = 0; it < 50; it++) {
+          var mid = (lo + hi) / 2;
+          if ((besselD(n, mid) > 0) === (prev > 0)) lo = mid; else hi = mid;
+        }
+        out.push((lo + hi) / 2);
+      }
+      prev = cur; x = nx;
+    }
+    return out;
+  }
+
+  // round plate: J_n(z r) cos(n theta), with z a zero of J_n' and n the number of
+  // nodal diameters. The radial lookup keeps the build fast.
+  function buildCircle() {
+    var list = [], n, zi;
+    for (n = 0; n < 8; n++) {
+      var zs = besselZeros(n, 8);
+      for (zi = 0; zi < zs.length; zi++) list.push({ n: n, m: zi + 1, z: zs[zi] });
+    }
+    list.sort(function(a, b){ return a.z - b.z; });
+    list = list.slice(0, K);
+    var rad = new Float32Array(N * N), th = new Float32Array(N * N);
+    for (var j = 0; j < N; j++) for (var i = 0; i < N; i++) {
+      var u = (i + 0.5) / N * 2 - 1, v = (j + 0.5) / N * 2 - 1;
+      rad[j * N + i] = Math.min(1, Math.sqrt(u * u + v * v));
+      th[j * N + i] = Math.atan2(v, u);
+    }
+    var gs = list.map(function(md){
+      var table = new Float32Array(129);
+      for (var q2 = 0; q2 <= 128; q2++) table[q2] = besselJ(md.n, md.z * q2 / 128);
+      var g = new Float32Array(N * N);
+      for (var c = 0; c < N * N; c++) {
+        var r2 = rad[c];
+        g[c] = r2 >= 1 ? 0 : table[(r2 * 128) | 0] * Math.cos(md.n * th[c]);
+      }
+      return g;
+    });
+    return { modes: list.map(function(md){ return { n: md.n, m: md.m }; }), grids: gs };
+  }
+
+  var SHAPES = { square: buildSquare(), circle: buildCircle() };
+  // the Bessel figures are weaker than the square ones on average; give them the
+  // same strength, so the sand moves and settles at the same speed either way
+  (function () {
+    var s = 0, i, g;
+    for (var n = 0; n < SHAPES.square.grids.length; n++) {
+      g = SHAPES.square.grids[n];
+      for (i = 0; i < g.length; i++) s += g[i] * g[i];
+    }
+    var want = Math.sqrt(s / (SHAPES.square.grids.length * N * N));
+    s = 0;
+    for (n = 0; n < SHAPES.circle.grids.length; n++) {
+      g = SHAPES.circle.grids[n];
+      for (i = 0; i < g.length; i++) s += g[i] * g[i];
+    }
+    var have = Math.sqrt(s / (SHAPES.circle.grids.length * N * N));
+    var f = have > 0 ? want / have : 1;
+    for (n = 0; n < SHAPES.circle.grids.length; n++) {
+      g = SHAPES.circle.grids[n];
+      for (i = 0; i < g.length; i++) g[i] *= f;
+    }
+  })();
+  var shape = 'square';
+  var modes = SHAPES.square.modes, grids = SHAPES.square.grids;
   var modeFreq = modes.map(function(_, k){ return FMIN * Math.pow(FMAX / FMIN, k / (K - 1)); });
 
   var field = new Float32Array(N * N);
@@ -197,7 +294,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
   var actx = null, analyser = null, fdata = null, src = null, osc = null, oscGain = null, bins = null;
   var kind = 'none'; // none | song | tone
   var $ = function(id){ return document.getElementById(id); };
-  var statusEl = $('status'), ppBtn = $('pp'), toneBtn = $('toneBtn');
+  var statusEl = $('status'), ppBtn = $('pp'), toneBtn = $('toneBtn'), recBtn = $('rec');
 
   function ensureAudio() {
     if (!actx) {
@@ -251,6 +348,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
   $('file').addEventListener('change', function(ev){
     var f = ev.target.files && ev.target.files[0];
     if (!f) return;
+    if (rec) { statusEl.textContent = 'Stop the video first.'; ev.target.value = ''; return; }
     ensureAudio();
     statusEl.textContent = 'Decoding ' + f.name + '…';
     var fr = new FileReader();
@@ -263,9 +361,11 @@ input[type=range]{width:100%;accent-color:var(--accent)}
         src.connect(analyser);
         src.start(0); kind = 'song';
         if (actx.state === 'suspended') actx.resume();
+        songBuf = buf; songName = f.name;
         smooth.fill(0); held.fill(0); holdUntil = 0;
         ppBtn.disabled = false; ppBtn.textContent = 'Pause';
-        statusEl.textContent = 'Playing ' + f.name;
+        recBtn.disabled = false;
+        statusEl.textContent = 'Playing ' + f.name + '. Record video saves the figure with the song.';
       };
       var fail = function(){ statusEl.textContent = 'Could not decode that file. Try MP3, WAV or OGG.'; };
       // one path only: the promise form, so done() cannot start two sources
@@ -280,6 +380,98 @@ input[type=range]{width:100%;accent-color:var(--accent)}
     else { actx.resume(); ppBtn.textContent = 'Pause'; }
   });
 
+  // video export: record the plate picture and the song into one file.
+  // Chrome 126+ and Safari write MP4; Firefox writes WebM, so the name follows
+  // the real format.
+  var songBuf = null, songName = '';
+  var rec = null, recDest = null, recStream = null, recMime = '', recTimer = 0, recChunks = [];
+  function videoMime() {
+    if (!window.MediaRecorder) return '';
+    var list = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4',
+                'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+    for (var i = 0; i < list.length; i++)
+      if (MediaRecorder.isTypeSupported(list[i])) return list[i];
+    return '';
+  }
+  // H.264 wants even sides, so keep the plate even while it is recorded
+  function evenPlate() {
+    if (W % 2 === 0) return;
+    W -= 1;
+    canvas.width = W; canvas.height = W;
+    img = ctx2d.createImageData(W, W);
+    px32 = new Uint32Array(img.data.buffer);
+    dens = new Uint8Array(W * W);
+  }
+  function endRecorder() {
+    clearTimeout(recTimer); recTimer = 0;
+    try { if (recDest) analyser.disconnect(recDest); } catch (e) {}
+    try { if (recDest) recDest.disconnect(); } catch (e) {}
+    recDest = null;
+    if (recStream) { recStream.getTracks().forEach(function(tr){ tr.stop(); }); recStream = null; }
+    ppBtn.disabled = false; toneBtn.disabled = false;
+    recBtn.textContent = 'Record video'; recBtn.className = 'btn ghost';
+  }
+  function stopRecording() {
+    clearTimeout(recTimer); recTimer = 0;
+    if (rec && rec.state !== 'inactive') rec.stop();
+    rec = null;
+  }
+  function saveRecording() {
+    if (!recChunks.length) { endRecorder(); statusEl.textContent = 'Nothing was recorded.'; return; }
+    var blob = new Blob(recChunks, { type: recMime.split(';')[0] });
+    recChunks = [];
+    endRecorder();
+    var ext = recMime.indexOf('mp4') >= 0 ? 'mp4' : 'webm';
+    var base = (songName || 'song').replace(/\.[^.]+$/, '').replace(/[^\w \-]+/g, ' ').trim() || 'song';
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = base + ' - Chladni figure.' + ext;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function(){ URL.revokeObjectURL(a.href); }, 20000);
+    // back to the usual looped song, so the page keeps working
+    if (songBuf) {
+      src = actx.createBufferSource(); src.buffer = songBuf; src.loop = true;
+      src.connect(analyser); src.start(0); kind = 'song';
+    }
+    statusEl.textContent = 'Saved ' + a.download + '.';
+  }
+  function startRecording() {
+    if (!songBuf) return;
+    var mime = videoMime();
+    if (!mime || !canvas.captureStream) {
+      statusEl.textContent = 'This browser cannot record video. Try Chrome, Edge or Safari.';
+      return;
+    }
+    ensureAudio();
+    stopSources();
+    evenPlate();
+    recDest = actx.createMediaStreamDestination();
+    analyser.connect(recDest);
+    recStream = canvas.captureStream(30);
+    var tracks = recStream.getVideoTracks().concat(recDest.stream.getAudioTracks());
+    recChunks = []; recMime = mime;
+    try {
+      rec = new MediaRecorder(new MediaStream(tracks), { mimeType: mime, videoBitsPerSecond: 8000000 });
+    } catch (e) { rec = null; }
+    if (!rec) { endRecorder(); statusEl.textContent = 'Could not start the recorder.'; return; }
+    rec.ondataavailable = function(e){ if (e.data && e.data.size) recChunks.push(e.data); };
+    rec.onstop = saveRecording;
+    rec.onerror = function(){ statusEl.textContent = 'Recording failed.'; };
+    rec.start(1000);
+    // play the song once from the start while the plate is recorded
+    src = actx.createBufferSource();
+    src.buffer = songBuf; src.loop = false;
+    src.connect(analyser); src.start(0); kind = 'song';
+    smooth.fill(0); held.fill(0); holdUntil = 0; lastT = 0;
+    ppBtn.disabled = true; toneBtn.disabled = true;
+    recBtn.textContent = 'Stop and save'; recBtn.className = 'btn';
+    statusEl.textContent = 'Recording the figure… the song plays once.';
+    recTimer = setTimeout(stopRecording, Math.ceil(songBuf.duration * 1000) + 500);
+  }
+  recBtn.addEventListener('click', function(){
+    if (rec) stopRecording(); else startRecording();
+  });
+
   $('sens').addEventListener('input', function(e){
     sens = +e.target.value / 100; $('sensVal').textContent = sens.toFixed(1) + '×';
   });
@@ -291,8 +483,39 @@ input[type=range]{width:100%;accent-color:var(--accent)}
   var showpieces = [4, 11, 19, 27, 36, 14];
   var frameNo = 0;
 
+  // keep every grain on the round plate
+  var RIM = 0.995;
+  function pullInside() {
+    for (var p = 0; p < count; p++) {
+      var u = px[p] * 2 - 1, v = py[p] * 2 - 1, r = Math.sqrt(u * u + v * v);
+      if (r > RIM) {
+        var f = RIM / r;
+        px[p] = u * f * 0.5 + 0.5; py[p] = v * f * 0.5 + 0.5;
+      }
+    }
+  }
+
+  function setShape(name) {
+    if (name === shape) return;
+    shape = name;
+    modes = SHAPES[name].modes; grids = SHAPES[name].grids;
+    weights.fill(0); target.fill(0); smooth.fill(0); held.fill(0); field.fill(0);
+    figA = figB = figC = -1; holdUntil = 0; lastT = 0;
+    if (name === 'circle') pullInside();
+    $('sqBtn').className = name === 'square' ? 'btn' : 'btn ghost';
+    $('ciBtn').className = name === 'circle' ? 'btn' : 'btn ghost';
+    $('sqBtn').setAttribute('aria-pressed', name === 'square' ? 'true' : 'false');
+    $('ciBtn').setAttribute('aria-pressed', name === 'circle' ? 'true' : 'false');
+    $('note').innerHTML = name === 'square' ?
+      'Each frequency band of the music drives one vibration mode of a square plate with free edges: <code>cos(nπx)·cos(mπy) − cos(mπx)·cos(nπy)</code>. Sand is thrown about where that sum is large and stays where it is zero, which traces the nodal lines.' :
+      'Each frequency band of the music drives one vibration mode of a round plate with a free rim: <code>J<sub>n</sub>(z·r)·cos(nθ)</code>, where z is a zero of the Bessel derivative. <code>n</code> sets the number of nodal diameters and the zero sets the rings. Sand stays on the nodal lines.';
+  }
+  $('sqBtn').addEventListener('click', function(){ setShape('square'); });
+  $('ciBtn').addEventListener('click', function(){ setShape('circle'); });
+
   function loop(t) {
     frameNo++;
+    var round = shape === 'circle';
     var live = kind !== 'none' && actx && actx.state === 'running';
     var paused = kind === 'song' && actx && actx.state !== 'running';
     var rate = 0.25, k;
@@ -397,6 +620,15 @@ input[type=range]{width:100%;accent-color:var(--accent)}
       y += (Math.random() - 0.5) * s;
       if (x < 0) x = -x; else if (x >= 1) x = 1.9999 - x;
       if (y < 0) y = -y; else if (y >= 1) y = 1.9999 - y;
+      // a round plate has no corners: a grain that leaves the rim comes back
+      if (round) {
+        var u3 = x * 2 - 1, v3 = y * 2 - 1, r3 = Math.sqrt(u3 * u3 + v3 * v3);
+        if (r3 > RIM) {
+          var f3 = (2 * RIM - r3) / r3;
+          if (f3 < 0) f3 = 0;
+          x = u3 * f3 * 0.5 + 0.5; y = v3 * f3 * 0.5 + 0.5;
+        }
+      }
       px[p] = x; py[p] = y;
     }
 
