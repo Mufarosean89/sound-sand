@@ -1,0 +1,455 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Chladni player</title>
+<meta name="claude:search" content="A browser toy that turns music into Chladni plate figures. Load an audio file or play a test tone and a plate of sand rearranges itself along the nodal lines of the sound's frequencies. Dark metal plate with pale sand grains on a quiet slate page. Also known as a cymatics visualizer or sand-on-a-vibrating-plate audio visualizer.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: one centered column. A square metal plate is the hero, readouts sit directly under it, controls below in a wrapping grid. */
+:root{
+  --bg:#e9ecee; --fg:#16191b; --muted:#586268; --line:#c5cdd1; --panel:#f6f8f9;
+  --accent:#1d6c86; --accent-fg:#ffffff; --plate:#14181a;
+  --font-body:'Instrument Sans',system-ui,-apple-system,'Segoe UI',sans-serif;
+  --font-head:'Space Grotesk','Instrument Sans',system-ui,sans-serif;
+  --font-mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#101315; --fg:#e6eaec; --muted:#93a0a7; --line:#2a3236; --panel:#171c1f;
+    --accent:#6cc3df; --accent-fg:#0b1a20; --plate:#0b0d0e; color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#101315; --fg:#e6eaec; --muted:#93a0a7; --line:#2a3236; --panel:#171c1f;
+  --accent:#6cc3df; --accent-fg:#0b1a20; --plate:#0b0d0e; color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{
+  background:var(--bg); color:var(--fg); font-family:var(--font-body); font-size:15px; line-height:1.5;
+  padding-block:24px 40px;
+  padding-left:max(16px, env(safe-area-inset-left, 0px));
+  padding-right:max(16px, env(safe-area-inset-right, 0px));
+}
+.wrap{max-width:680px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+h1{font-family:var(--font-head);font-weight:700;font-size:clamp(26px,5vw,34px);line-height:1.1;margin:0;text-wrap:balance;letter-spacing:-0.01em}
+.sub{margin:6px 0 0;color:var(--muted);max-width:56ch}
+.frame{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px;display:flex;flex-direction:column;gap:8px}
+canvas{display:block;width:100%;height:auto;aspect-ratio:1/1;background:var(--plate);border-radius:2px}
+.readout{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-family:var(--font-mono);font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.readout b{color:var(--fg);font-weight:500}
+.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.group{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.group h2{font-family:var(--font-head);font-size:12px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.btn{
+  appearance:none;border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);
+  font:600 14px var(--font-body);padding:8px 14px;border-radius:4px;cursor:pointer;display:inline-block;
+}
+.btn.ghost{background:transparent;color:var(--accent)}
+.btn:hover{filter:brightness(1.08)}
+.btn:focus-visible,.filebtn:focus-within,input[type=range]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.filebtn input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
+.filebtn{position:relative}
+label.lbl{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);gap:8px}
+label.lbl output{font-family:var(--font-mono);color:var(--fg);font-size:12.5px}
+input[type=range]{width:100%;accent-color:var(--accent)}
+.status{font-size:13px;color:var(--muted);min-height:1.4em;overflow-wrap:anywhere}
+.note{font-size:13px;color:var(--muted)}
+.note code{font-family:var(--font-mono);font-size:12.5px;color:var(--fg);overflow-wrap:anywhere}
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>Chladni player</h1>
+    <p class="sub">Load a song and watch sand settle onto the still lines of a vibrating metal plate. Low notes draw wide, simple figures. Higher notes cut them into finer lace.</p>
+  </header>
+
+  <section class="frame" aria-label="Vibrating plate">
+    <canvas id="plate" width="560" height="560" aria-label="Sand on a Chladni plate reacting to sound"></canvas>
+    <div class="readout">
+      <span id="modeOut">mode <b>–</b></span>
+      <span id="freqOut">peak <b>–</b></span>
+      <span id="stateOut">preview</span>
+    </div>
+  </section>
+
+  <section class="controls">
+    <div class="group">
+      <h2>Your music</h2>
+      <div class="row">
+        <label class="btn filebtn" for="file">Load a song<input id="file" type="file" accept="audio/*"></label>
+        <button class="btn ghost" id="pp" type="button" disabled>Pause</button>
+      </div>
+      <div class="status" id="status" role="status">MP3, WAV, OGG or M4A. The file stays in your browser.</div>
+    </div>
+
+    <div class="group">
+      <h2>Test tone</h2>
+      <div class="row">
+        <button class="btn" id="toneBtn" type="button">Play tone</button>
+      </div>
+      <label class="lbl" for="freq">Frequency <output id="freqVal">440 Hz</output></label>
+      <input id="freq" type="range" min="0" max="1000" value="500">
+    </div>
+
+    <div class="group">
+      <h2>Plate</h2>
+      <label class="lbl" for="sens">Shake <output id="sensVal">1.0×</output></label>
+      <input id="sens" type="range" min="20" max="300" value="100">
+      <label class="lbl" for="sand">Sand <output id="sandVal">40k</output></label>
+      <input id="sand" type="range" min="10" max="60" value="40">
+    </div>
+  </section>
+
+  <p class="note">Each frequency band of the music drives one vibration mode of a square plate with free edges: <code>cos(nπx)·cos(mπy) − cos(mπx)·cos(nπy)</code>. Sand is thrown about where that sum is large and stays where it is zero, which traces the nodal lines.</p>
+</div>
+
+<script>
+(function(){
+  var W = 0, N = 128, K = 45, MAXP = 60000;
+  var canvas = document.getElementById('plate');
+  var ctx2d = canvas.getContext('2d');
+  var img, px32, dens;
+
+  // match the plate pixels to the screen so the sand stays sharp; capped for speed
+  function sizePlate() {
+    var cssW = canvas.clientWidth || 560;
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var want = Math.max(360, Math.min(900, Math.round(cssW * dpr)));
+    if (want === W) return;
+    W = want;
+    canvas.width = W; canvas.height = W;
+    img = ctx2d.createImageData(W, W);
+    px32 = new Uint32Array(img.data.buffer);
+    dens = new Uint8Array(W * W);
+  }
+  sizePlate();
+  // ResizeObserver fires after layout, so it sees the real plate width
+  if (window.ResizeObserver) new ResizeObserver(sizePlate).observe(canvas);
+  window.addEventListener('resize', sizePlate);
+
+  // palette: plate color -> sand color, indexed by density 0..255.
+  // Each of the three figures has its own palette, tinted by its own band.
+  var BG = [20, 24, 26];
+  var pal = new Uint32Array(256), pals = [pal, new Uint32Array(256), new Uint32Array(256)];
+  var sandHue = [38, 38, 38], palHue = [-1, -1, -1];
+  var owner = new Uint8Array(N * N), ownerOn = false;
+  function hueToRgb(h, s, l) {
+    var c = (1 - Math.abs(2 * l - 1)) * s, hp = h / 60;
+    var x = c * (1 - Math.abs(hp % 2 - 1));
+    var r = 0, g = 0, b = 0;
+    if (hp < 1) { r = c; g = x; }
+    else if (hp < 2) { r = x; g = c; }
+    else if (hp < 3) { g = c; b = x; }
+    else if (hp < 4) { g = x; b = c; }
+    else if (hp < 5) { r = x; b = c; }
+    else { r = c; b = x; }
+    var m = l - c / 2;
+    return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
+  }
+  function buildPal(slot, hue) {
+    var SAND = hueToRgb(hue, 0.55, 0.68);
+    var out = pals[slot];
+    for (var i = 0; i < 256; i++) {
+      var t = Math.pow(i / 255, 0.8);
+      var r = BG[0] + (SAND[0] - BG[0]) * t, g = BG[1] + (SAND[1] - BG[1]) * t, b = BG[2] + (SAND[2] - BG[2]) * t;
+      out[i] = (255 << 24) | ((b | 0) << 16) | ((g | 0) << 8) | (r | 0);
+    }
+    palHue[slot] = hue;
+  }
+  buildPal(0, sandHue[0]);
+  buildPal(1, sandHue[1]);
+  buildPal(2, sandHue[2]);
+
+  // modes (n,m), n < m, ordered by rising frequency ~ n^2 + m^2
+  var modes = [];
+  for (var m = 1; m <= 9; m++) for (var n = 0; n < m; n++) modes.push({ n: n, m: m });
+  modes.sort(function(a, b){ return (a.n*a.n + a.m*a.m) - (b.n*b.n + b.m*b.m); });
+  var cosT = [];
+  for (var q = 0; q <= 9; q++) {
+    var arr = new Float32Array(N);
+    for (var x = 0; x < N; x++) arr[x] = Math.cos(q * Math.PI * (x + 0.5) / N);
+    cosT.push(arr);
+  }
+  var grids = modes.map(function(md){
+    var g = new Float32Array(N * N), cn = cosT[md.n], cm = cosT[md.m];
+    for (var j = 0; j < N; j++) for (var i2 = 0; i2 < N; i2++)
+      g[j * N + i2] = cn[i2] * cm[j] - cm[i2] * cn[j];
+    return g;
+  });
+  var FMIN = 90, FMAX = 3200;
+  var modeFreq = modes.map(function(_, k){ return FMIN * Math.pow(FMAX / FMIN, k / (K - 1)); });
+
+  var field = new Float32Array(N * N);
+  var weights = new Float32Array(K), target = new Float32Array(K);
+  // song: the bands are averaged over ~1 s and one figure is held for HOLD ms,
+  // so the sand has time to settle onto its lines
+  var smooth = new Float32Array(K), held = new Float32Array(K);
+  var holdUntil = 0, lastT = 0, HOLD = 6000;
+  // the three bands that drive the three figures of a song, -1 when unused
+  var figA = -1, figB = -1, figC = -1;
+
+  // particles
+  var px = new Float32Array(MAXP), py = new Float32Array(MAXP);
+  for (var p = 0; p < MAXP; p++) { px[p] = Math.random(); py[p] = Math.random(); }
+  var count = 40000, sens = 1;
+
+  // audio
+  var actx = null, analyser = null, fdata = null, src = null, osc = null, oscGain = null, bins = null;
+  var kind = 'none'; // none | song | tone
+  var $ = function(id){ return document.getElementById(id); };
+  var statusEl = $('status'), ppBtn = $('pp'), toneBtn = $('toneBtn');
+
+  function ensureAudio() {
+    if (!actx) {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      actx = new AC();
+      analyser = actx.createAnalyser();
+      analyser.fftSize = 8192;
+      analyser.smoothingTimeConstant = 0.55;
+      analyser.connect(actx.destination);
+      fdata = new Uint8Array(analyser.frequencyBinCount);
+      bins = modeFreq.map(function(f){
+        var lo = Math.max(1, Math.round(f * 0.96 * analyser.fftSize / actx.sampleRate));
+        var hi = Math.max(lo, Math.round(f * 1.04 * analyser.fftSize / actx.sampleRate));
+        return [lo, hi];
+      });
+    }
+    if (actx.state === 'suspended') actx.resume();
+  }
+  function stopSources() {
+    try { if (src) { src.stop(); src.disconnect(); } } catch (e) {}
+    try { if (osc) { osc.stop(); osc.disconnect(); oscGain.disconnect(); } } catch (e) {}
+    src = null; osc = null; kind = 'none';
+    figA = figB = figC = -1;
+    toneBtn.textContent = 'Play tone';
+  }
+  function freqFromSlider() {
+    var v = +$('freq').value / 1000;
+    return FMIN * Math.pow(FMAX / FMIN, v);
+  }
+  function updateFreqLabel() {
+    var f = freqFromSlider();
+    $('freqVal').textContent = Math.round(f) + ' Hz';
+    if (osc) osc.frequency.setTargetAtTime(f, actx.currentTime, 0.02);
+  }
+  $('freq').addEventListener('input', updateFreqLabel);
+  updateFreqLabel();
+
+  toneBtn.addEventListener('click', function(){
+    ensureAudio();
+    if (kind === 'tone') { stopSources(); ppBtn.disabled = true; statusEl.textContent = 'Tone stopped.'; return; }
+    stopSources();
+    osc = actx.createOscillator(); oscGain = actx.createGain();
+    osc.type = 'sine'; osc.frequency.value = freqFromSlider(); oscGain.gain.value = 0.18;
+    osc.connect(oscGain); oscGain.connect(analyser);
+    osc.start(); kind = 'tone';
+    toneBtn.textContent = 'Stop tone';
+    ppBtn.disabled = true;
+    statusEl.textContent = 'Drag the frequency slider to move between figures.';
+  });
+
+  $('file').addEventListener('change', function(ev){
+    var f = ev.target.files && ev.target.files[0];
+    if (!f) return;
+    ensureAudio();
+    statusEl.textContent = 'Decoding ' + f.name + '…';
+    var fr = new FileReader();
+    fr.onerror = function(){ statusEl.textContent = 'Could not read that file.'; };
+    fr.onload = function(){
+      var done = function(buf){
+        stopSources();
+        src = actx.createBufferSource();
+        src.buffer = buf; src.loop = true;
+        src.connect(analyser);
+        src.start(0); kind = 'song';
+        if (actx.state === 'suspended') actx.resume();
+        smooth.fill(0); held.fill(0); holdUntil = 0;
+        ppBtn.disabled = false; ppBtn.textContent = 'Pause';
+        statusEl.textContent = 'Playing ' + f.name;
+      };
+      var fail = function(){ statusEl.textContent = 'Could not decode that file. Try MP3, WAV or OGG.'; };
+      // one path only: the promise form, so done() cannot start two sources
+      try { actx.decodeAudioData(fr.result).then(done, fail); } catch (e) { fail(); }
+    };
+    fr.readAsArrayBuffer(f);
+  });
+
+  ppBtn.addEventListener('click', function(){
+    if (!actx || kind !== 'song') return;
+    if (actx.state === 'running') { actx.suspend(); ppBtn.textContent = 'Play'; }
+    else { actx.resume(); ppBtn.textContent = 'Pause'; }
+  });
+
+  $('sens').addEventListener('input', function(e){
+    sens = +e.target.value / 100; $('sensVal').textContent = sens.toFixed(1) + '×';
+  });
+  $('sand').addEventListener('input', function(e){
+    count = Math.min(+e.target.value * 1000, MAXP); $('sandVal').textContent = e.target.value + 'k';
+  });
+
+  // idle preview: slowly cycle through a few showpiece modes
+  var showpieces = [4, 11, 19, 27, 36, 14];
+  var frameNo = 0;
+
+  function loop(t) {
+    frameNo++;
+    var live = kind !== 'none' && actx && actx.state === 'running';
+    var paused = kind === 'song' && actx && actx.state !== 'running';
+    var rate = 0.25, k;
+    if (live && kind === 'song') {
+      analyser.getByteFrequencyData(fdata);
+      var dt = lastT ? Math.min(t - lastT, 200) : 200;
+      lastT = t;
+      var blend = 1 - Math.exp(-dt / 1200);
+      var loudest = 0;
+      for (k = 0; k < K; k++) {
+        var lo = bins[k][0], hi = bins[k][1], mx = 0;
+        for (var b = lo; b <= hi; b++) if (fdata[b] > mx) mx = fdata[b];
+        smooth[k] += (mx / 255 - smooth[k]) * blend;
+        if (smooth[k] > loudest) loudest = smooth[k];
+      }
+      // pick a new figure only when the hold runs out; keep it while it lasts
+      if (t >= holdUntil && loudest > 0.15) {
+        // a mastered song is loud in twenty bands at once, and a plate that
+        // shakes in twenty modes at once only jitters; keep the two loudest
+        // bands so the sand gathers on one clear set of lines
+        // three loud bands, each at least GAP bands away from the others, so
+        // the three figures really differ and keep their own colour
+        var GAP = 2, b1 = 0, b2 = -1, b3 = -1;
+        for (k = 0; k < K; k++) if (smooth[k] > smooth[b1]) b1 = k;
+        for (k = 0; k < K; k++)
+          if (Math.abs(k - b1) >= GAP && (b2 < 0 || smooth[k] > smooth[b2])) b2 = k;
+        for (k = 0; k < K; k++)
+          if (Math.abs(k - b1) >= GAP && (b2 < 0 || Math.abs(k - b2) >= GAP) && (b3 < 0 || smooth[k] > smooth[b3])) b3 = k;
+        held.fill(0);
+        held[b1] = 1;
+        if (b2 >= 0) held[b2] = 0.4;
+        if (b3 >= 0) held[b3] = 0.2;
+        figA = b1; figB = b2; figC = b3;
+        holdUntil = t + HOLD;
+      }
+      for (k = 0; k < K; k++) target[k] = held[k];
+      rate = 0.18;
+    } else if (live) {
+      analyser.getByteFrequencyData(fdata);
+      var loudest2 = 0;
+      for (k = 0; k < K; k++) {
+        var lo2 = bins[k][0], hi2 = bins[k][1], mx2 = 0;
+        for (var b2 = lo2; b2 <= hi2; b2++) if (fdata[b2] > mx2) mx2 = fdata[b2];
+        target[k] = mx2 / 255;
+        if (target[k] > loudest2) loudest2 = target[k];
+      }
+      for (k = 0; k < K; k++) {
+        var rel2 = loudest2 > 0.2 ? target[k] / loudest2 : 0;
+        target[k] = rel2 > 0.72 ? (rel2 - 0.72) / 0.28 : 0;
+      }
+    } else if (kind === 'none') {
+      var slot = Math.floor(t / 7000) % showpieces.length;
+      for (k = 0; k < K; k++) target[k] = 0;
+      target[showpieces[slot]] = 1;
+      rate = 0.03;
+    } else {
+      for (k = 0; k < K; k++) target[k] = 0;
+    }
+    var sum = 0, best = 0, bestK = 0;
+    for (k = 0; k < K; k++) {
+      weights[k] += (target[k] - weights[k]) * rate;
+      sum += weights[k];
+      if (weights[k] > best) { best = weights[k]; bestK = k; }
+    }
+
+    // each of the three figures gets the cells where it is strongest, so its
+    // own colour shows there
+    ownerOn = false;
+    if (kind === 'song' && figA >= 0) {
+      var wA = weights[figA], wB = figB >= 0 ? weights[figB] : 0, wC = figC >= 0 ? weights[figC] : 0;
+      if (wA + wB + wC > 0.02) {
+        var gA = grids[figA], gB = figB >= 0 ? grids[figB] : null, gC = figC >= 0 ? grids[figC] : null;
+        for (var c = 0; c < N * N; c++) {
+          var aA = Math.abs(wA * gA[c]);
+          var aB = gB ? Math.abs(wB * gB[c]) : 0;
+          var aC = gC ? Math.abs(wC * gC[c]) : 0;
+          owner[c] = (aB > aA && aB >= aC) ? 1 : (aC > aA && aC > aB ? 2 : 0);
+        }
+        ownerOn = true;
+      }
+    }
+
+    // combine active modes into one amplitude field
+    field.fill(0);
+    for (k = 0; k < K; k++) {
+      var w = weights[k];
+      if (w < 0.01) continue;
+      var g = grids[k];
+      for (var i = 0; i < N * N; i++) field[i] += w * g[i];
+    }
+    var norm = 1 / Math.sqrt(sum + 0.5);
+    var gain = 0.05 * sens * norm;
+    var floorJ = sum > 0.05 ? 0.0006 : 0;
+
+    for (var p = 0; p < count; p++) {
+      var x = px[p], y = py[p];
+      var a = field[((y * N) | 0) * N + ((x * N) | 0)];
+      if (a < 0) a = -a;
+      var s = gain * a + floorJ;
+      if (s > 0.06) s = 0.06;
+      x += (Math.random() - 0.5) * s;
+      y += (Math.random() - 0.5) * s;
+      if (x < 0) x = -x; else if (x >= 1) x = 1.9999 - x;
+      if (y < 0) y = -y; else if (y >= 1) y = 1.9999 - y;
+      px[p] = x; py[p] = y;
+    }
+
+    dens.fill(0);
+    for (var p2 = 0; p2 < count; p2++) {
+      var ix = (px[p2] * (W - 1)) | 0, iy = (py[p2] * (W - 1)) | 0;
+      var idx = iy * W + ix, v, right = ix < W - 1, down = iy < W - 1;
+      v = dens[idx] + 45; dens[idx] = v > 255 ? 255 : v;
+      if (right) { v = dens[idx + 1] + 45; dens[idx + 1] = v > 255 ? 255 : v; }
+      if (down) {
+        v = dens[idx + W] + 45; dens[idx + W] = v > 255 ? 255 : v;
+        if (right) { v = dens[idx + W + 1] + 45; dens[idx + W + 1] = v > 255 ? 255 : v; }
+      }
+    }
+    // low modes start red and the hue sweeps the full rainbow as the pitch
+    // rises; the hue eases over so the color does not jump between figures
+    var wantHue = [best > 0.03 ? 360 * (bestK / (K - 1)) : 38, 38, 38];
+    if (kind === 'song') {
+      if (figB >= 0) wantHue[1] = 360 * (figB / (K - 1));
+      if (figC >= 0) wantHue[2] = 360 * (figC / (K - 1));
+    }
+    for (var hh = 0; hh < 3; hh++) {
+      var hueStep = wantHue[hh] - sandHue[hh];
+      if (hueStep > 180) hueStep -= 360; else if (hueStep < -180) hueStep += 360;
+      sandHue[hh] = (sandHue[hh] + hueStep * 0.04 + 360) % 360;
+      if (Math.abs(sandHue[hh] - palHue[hh]) > 0.4) buildPal(hh, sandHue[hh]);
+    }
+
+    if (ownerOn) {
+      // each grain takes the colour of the figure that is strongest there
+      var cell = N / W;
+      for (var iy3 = 0; iy3 < W; iy3++) {
+        var row = (((iy3 * cell) | 0) * N);
+        for (var ix3 = 0; ix3 < W; ix3++) {
+          var i3 = iy3 * W + ix3;
+          px32[i3] = pals[owner[row + ((ix3 * cell) | 0)]][dens[i3]];
+        }
+      }
+    } else {
+      for (var i4 = 0; i4 < W * W; i4++) px32[i4] = pals[0][dens[i4]];
+    }
+    ctx2d.putImageData(img, 0, 0);
+
+    if (frameNo % 8 === 0) {
+      var md = modes[bestK];
+      $('modeOut').innerHTML = best > 0.03 ? 'mode <b>' + md.n + ', ' + md.m + '</b>' : 'mode <b>–</b>';
+      $('freqOut').innerHTML = best > 0.03 ? 'peak <b>≈ ' + Math.round(modeFreq[bestK]) + ' Hz</b>' : 'peak <b>–</b>';
+      $('stateOut').textContent = kind === 'none' ? 'preview' : (paused ? 'paused' : (kind === 'tone' ? 'tone' : 'playing'));
+    }
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+
+</body></html>
